@@ -92,7 +92,7 @@ def export(encoder: str, tag: str, seed: int | None) -> Path:
 
     out_dir = BUNDLE_ROOT / name
     out_dir.mkdir(parents=True, exist_ok=True)
-    wrapper = Deployable(model).to("cpu").eval()
+    wrapper = Deployable(model).to("cpu").eval()      # the export is done on the CPU; this moves `model` there too
     dummy = torch.zeros(1, 3, region.out_h, region.out_w)
     kwargs = dict(input_names=["image"], output_names=["defect_map"], opset_version=OPSET, do_constant_folding=True)
     try:
@@ -139,7 +139,7 @@ def check(out_dir: Path, model, region: CropRegion, cfg: AlignConfig, threshold:
             continue
         ref_crop = extract_label_crop(img, region, cfg).crop
         with torch.no_grad():
-            ref_score = float(carton_score(model(to_tensor(ref_crop).unsqueeze(0).to(DEVICE))).item())
+            ref_score = float(carton_score(model(to_tensor(ref_crop).unsqueeze(0).to(next(model.parameters()).device))).item())
         r = jetson.inspect(img)
         crop_diff = max(crop_diff, float(np.abs(r["crop"].astype(np.int16) - ref_crop.astype(np.int16)).max()))
         score_diff = max(score_diff, abs(r["score"] - ref_score))
