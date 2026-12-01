@@ -16,12 +16,13 @@ seed, so every epoch and every model is scored on the same images.
 """
 from __future__ import annotations
 
+import os
 from typing import List, Tuple
 
 import cv2
 import numpy as np
 import torch
-from torch.utils.data import Dataset
+from torch.utils.data import DataLoader, Dataset
 
 from config import DATA_DIR
 from generator.defects import DefectGenerator
@@ -82,6 +83,7 @@ class TrainSet(Dataset):
     def __init__(self, seed: int, samples_per_epoch: int = 1500, redraw_ok: bool = True):
         self.redraw_ok = redraw_ok
         self.paths = crop_paths("train_ok")
+        self.base_seed = seed
         self.gen = DefectGenerator(seed=seed)
         self.rng = np.random.default_rng(seed + 1000)
         self.samples_per_epoch = samples_per_epoch
@@ -105,6 +107,31 @@ class TrainSet(Dataset):
         else:
             img = crop
         return _pack(*augment(img, blank, self.rng), 0)
+
+
+def default_workers() -> int:
+    """Worker processes for making training samples: most of the CPU's cores, leaving two free."""
+    return max(1, min(8, (os.cpu_count() or 4) - 2))
+
+
+def _init_worker(worker_id: int) -> None:
+    """Runs once in each worker process. Every worker receives a copy of the
+    dataset, so without this they would all draw the same crops and make the
+    same defects. Each gets its own random stream, fixed by seed and worker."""
+    ds = torch.utils.data.get_worker_info().dataset
+    ds.gen = DefectGenerator(seed=ds.base_seed * 1000 + worker_id + 1)
+    ds.rng = np.random.default_rng(ds.base_seed * 1000 + 500 + worker_id)
+    cv2.setNumThreads(1)                 # one core per worker; more would only make them fight
+
+
+def make_train_loader(train_set: "TrainSet", batch: int, workers: int) -> DataLoader:
+    """Training samples are made on the CPU (reading the crop, separating ink
+    from background, drawing a defect), which takes far longer than the GPU
+    needs to learn from them. `workers` processes make them in parallel."""
+    if workers <= 0:
+        return DataLoader(train_set, batch_size=batch, shuffle=True, num_workers=0, drop_last=True)
+    return DataLoader(train_set, batch_size=batch, shuffle=True, drop_last=True, num_workers=workers,
+                      worker_init_fn=_init_worker, persistent_workers=True, prefetch_factor=4, pin_memory=True)
 
 
 def build_validation_set(seed: int = 12345):

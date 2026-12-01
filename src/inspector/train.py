@@ -29,7 +29,7 @@ from sklearn.metrics import roc_auc_score
 from torch.utils.data import DataLoader
 
 from config import DEVICE, require_gpu, RESULTS_DIR, WEIGHTS_DIR
-from inspector.dataset import ListSet, TrainSet, build_validation_set
+from inspector.dataset import ListSet, TrainSet, build_validation_set, default_workers, make_train_loader
 from inspector.model import DefectMapNet, carton_score, count_parameters, save_checkpoint
 
 INSPECTOR_RESULTS_DIR = RESULTS_DIR / "inspector"
@@ -68,7 +68,7 @@ def validate(model, loader, device):
 
 
 def train_one(encoder: str, seed: int, epochs: int, batch: int, samples_per_epoch: int, pretrained: bool,
-              redraw_ok: bool = True, tag: str = "") -> None:
+              redraw_ok: bool = True, tag: str = "", workers: int = 0) -> None:
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
@@ -76,8 +76,7 @@ def train_one(encoder: str, seed: int, epochs: int, batch: int, samples_per_epoc
     use_amp = device == "cuda"
 
     train_set = TrainSet(seed=seed, samples_per_epoch=samples_per_epoch, redraw_ok=redraw_ok)
-    # num_workers=0: the generator keeps its own random state, and it is fast enough in-process
-    train_loader = DataLoader(train_set, batch_size=batch, shuffle=True, num_workers=0, drop_last=True)
+    train_loader = make_train_loader(train_set, batch, workers)
     val_loader = DataLoader(ListSet(build_validation_set()), batch_size=batch, shuffle=False, num_workers=0)
 
     model = DefectMapNet(encoder, pretrained=pretrained).to(device)
@@ -91,7 +90,7 @@ def train_one(encoder: str, seed: int, epochs: int, batch: int, samples_per_epoc
 
     name = run_name(encoder, tag)
     print(f"\n=== {name} | seed {seed} | {count_parameters(model) / 1e6:.1f}M parameters | {device} | "
-          f"{len(train_set.paths)} training crops, {len(train_set)} samples per epoch, {len(val_loader.dataset)} validation images ===")
+          f"{len(train_set.paths)} training crops, {len(train_set)} samples per epoch, {len(val_loader.dataset)} validation images, {workers} data workers ===")
     INSPECTOR_RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     WEIGHTS_DIR.mkdir(parents=True, exist_ok=True)
     log_path = INSPECTOR_RESULTS_DIR / f"train_{name}_seed{seed}.csv"
@@ -142,11 +141,13 @@ def main() -> None:
     p.add_argument("--no-redraw-ok", action="store_true",
                    help="do NOT train on good cartons whose print was redrawn in place. Without them the model "
                         "learns 'redrawn print means defect' (see DefectGenerator.redraw_clean); for comparison only")
+    p.add_argument("--workers", type=int, default=default_workers(),
+                   help="CPU processes that make training samples in parallel; 0 = make them in the main process")
     p.add_argument("--tag", default="", help="suffix for the saved files, so a variant does not overwrite the baseline")
     a = p.parse_args()
     require_gpu()
     for seed in a.seeds:
-        train_one(a.encoder, seed, a.epochs, a.batch, a.samples_per_epoch, not a.no_pretrained, not a.no_redraw_ok, a.tag)
+        train_one(a.encoder, seed, a.epochs, a.batch, a.samples_per_epoch, not a.no_pretrained, not a.no_redraw_ok, a.tag, a.workers)
 
 
 if __name__ == "__main__":

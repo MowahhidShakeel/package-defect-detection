@@ -130,6 +130,8 @@ Steps 1 and 2 are only repeated when images are added.
 
 The label region is stored in `weights/crop_region.json`. It only has to be measured again if the camera is moved: annotate some good cartons with `python -m preprocessing.annotate_aligned`, then run `python -m preprocessing.build_crops --remeasure`.
 
+Training samples are made on the CPU (reading a crop, separating ink from background, drawing a defect), and that step, not the GPU, sets the training speed. `--workers N` makes them in N parallel processes; the default uses most of the CPU's cores.
+
 Training time does not depend on the size of the dataset. Each epoch draws a fixed number of random training cartons (`--samples-per-epoch`, default 1,500) and makes a fresh defect for half of them.
 
 Other encoders use the same commands with `--encoder`, for example `python -m inspector.train --encoder resnet18` and `python -m evaluation.evaluate --encoder resnet18`. Any `timm` model that returns multi-scale feature maps works.

@@ -28,7 +28,7 @@ from torch.utils.data import DataLoader
 
 from baselines.common import evaluate_scorer, load_eval_data
 from config import DEVICE, WEIGHTS_DIR, require_gpu
-from inspector.dataset import ListSet, TrainSet, build_validation_set
+from inspector.dataset import ListSet, TrainSet, build_validation_set, default_workers, make_train_loader
 from inspector.model import to_tensor
 
 
@@ -48,12 +48,12 @@ def validate(model, loader):
     return sum(losses) / len(labels), roc_auc_score(labels, scores)
 
 
-def train_one(encoder: str, seed: int, epochs: int, batch: int, samples_per_epoch: int, pretrained: bool = True) -> None:
+def train_one(encoder: str, seed: int, epochs: int, batch: int, samples_per_epoch: int, pretrained: bool = True, workers: int = 0) -> None:
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
     use_amp = DEVICE == "cuda"
-    train_loader = DataLoader(TrainSet(seed=seed, samples_per_epoch=samples_per_epoch), batch_size=batch, shuffle=True, num_workers=0, drop_last=True)
+    train_loader = make_train_loader(TrainSet(seed=seed, samples_per_epoch=samples_per_epoch), batch, workers)
     val_loader = DataLoader(ListSet(build_validation_set()), batch_size=batch, shuffle=False, num_workers=0)
     model = timm.create_model(encoder, pretrained=pretrained, num_classes=1).to(DEVICE)
     optimizer = torch.optim.AdamW(model.parameters(), lr=1e-4, weight_decay=1e-4)
@@ -92,13 +92,14 @@ def main() -> None:
     p.add_argument("--epochs", type=int, default=40)
     p.add_argument("--batch", type=int, default=16)
     p.add_argument("--samples-per-epoch", type=int, default=1500)
+    p.add_argument("--workers", type=int, default=default_workers(), help="CPU processes that make training samples in parallel")
     p.add_argument("--skip-training", action="store_true")
     p.add_argument("--no-pretrained", action="store_true", help="start from random weights instead of ImageNet")
     a = p.parse_args()
     require_gpu()
     if not a.skip_training:
         for seed in a.seeds:
-            train_one(a.encoder, seed, a.epochs, a.batch, a.samples_per_epoch, not a.no_pretrained)
+            train_one(a.encoder, seed, a.epochs, a.batch, a.samples_per_epoch, not a.no_pretrained, a.workers)
     data = load_eval_data()
     for seed in a.seeds:
         if not weights_path(a.encoder, seed).exists():
