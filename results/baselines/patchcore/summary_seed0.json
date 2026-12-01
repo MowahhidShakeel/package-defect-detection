@@ -1,0 +1,33 @@
+{
+  "method": "patchcore",
+  "seed": 0,
+  "note": "wide_resnet50_2, memory bank of 47,040 vectors from 300 good crops, no synthetic defects",
+  "parameters_m": 24.9,
+  "threshold": 40.09927749633789,
+  "false_reject_pct": 0.458,
+  "real_caught": 24,
+  "real_total": 25,
+  "real_recall_pct": 96.0,
+  "real_auroc": 0.99896,
+  "real_recall_at_fixed_fr_pct": 96.0,
+  "synthetic_recall_pct": 47.84,
+  "synthetic_auroc": 0.95734,
+  "synthetic_recall_at_fixed_fr_pct": 66.67,
+  "pixel_auroc": 0.86236,
+  "retouched_reject_pct": 5.0,
+  "redrawn_reject_pct": 3.5,
+  "ms_per_carton": 31.22,
+  "device": "cuda",
+  "synthetic_recall_by_type": {
+    "cut_off": 100.0,
+    "fade": 43.51,
+    "line_shift": 16.67,
+    "missing_characters": 49.28,
+    "missing_line": 38.46,
+    "no_print": 100.0,
+    "nozzle_dropout": 16.79,
+    "partial_character": 18.57,
+    "skew": 15.44,
+    "smudge": 78.17
+  }
+}
