@@ -33,6 +33,22 @@ for d in [DATA_DIR, RAW_FILTERED_DIR, YOLO_DATASET_DIR, EXPDATE_DIR, IMPACT_DIR,
 # 2. PIPELINE HYPERPARAMETERS
 # ==============================================================================
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
+
+
+def require_gpu() -> None:
+    """Training and evaluation are meant to run on the GPU. Without one this
+    stops with an explanation, so a run never crawls along on the CPU
+    unnoticed. To run on the CPU on purpose, set the environment variable
+    ALLOW_CPU=1."""
+    if DEVICE == "cuda":
+        print(f"Device: {torch.cuda.get_device_name(0)}")
+        return
+    if os.environ.get("ALLOW_CPU") == "1":
+        print("Device: CPU (ALLOW_CPU=1). This will be slow.")
+        return
+    raise SystemExit("No GPU is available to PyTorch, so this would run on the CPU.\n"
+                     "Run  python -m check_gpu  to see why and how to fix it.\n"
+                     "To run on the CPU anyway, set ALLOW_CPU=1.")
 SEED = 42
 
 # Stage 0 & Stage 1 (YOLOv8n Locator)

@@ -40,7 +40,7 @@ import torch
 from scipy.stats import beta
 from sklearn.metrics import roc_auc_score
 
-from config import DATA_DIR, DEVICE, RESULTS_DIR
+from config import DATA_DIR, DEVICE, RESULTS_DIR, require_gpu
 from generator.defects import DefectGenerator
 from inspector.dataset import build_validation_set, good_validation_variants, load_crops
 from inspector.model import carton_score, count_parameters, load_checkpoint, to_tensor
@@ -294,6 +294,7 @@ def main() -> None:
     p.add_argument("--tag", default="", help="evaluate the variant trained with this --tag")
     p.add_argument("--threshold", choices=["good", "midpoint"], default="good")
     a = p.parse_args()
+    require_gpu()
 
     name = run_name(a.encoder, a.tag)
     out_dir = RESULTS_DIR / "evaluation" / name

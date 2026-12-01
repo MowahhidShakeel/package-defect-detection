@@ -26,7 +26,7 @@ import csv
 import cv2
 import numpy as np
 
-from config import DEVICE, RESULTS_DIR
+from config import DEVICE, require_gpu, RESULTS_DIR
 from evaluation.evaluate import frame_of, run
 from inspector.dataset import crop_paths
 from inspector.model import load_checkpoint
@@ -42,6 +42,7 @@ def main() -> None:
     p.add_argument("--tag", default="")
     p.add_argument("--seed", type=int, default=0)
     a = p.parse_args()
+    require_gpu()
 
     model, _ = load_checkpoint(checkpoint_path(a.encoder, a.seed, a.tag), DEVICE)
     paths = crop_paths("train_ok")

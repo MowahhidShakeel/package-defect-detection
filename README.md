@@ -76,8 +76,10 @@ src/
   generator/           synthetic defect generator, preview sheets, synthetic test set
   inspector/           the network, training data, training
   evaluation/          thresholds, metrics, shortcut checks, defect-map pictures
+  baselines/           plain classifier, PatchCore, DRAEM and the comparison table
   deploy/              export for the Jetson Nano, the inspection engine and the demo window
   viz.py               captions and defect-map overlays for the pictures
+  check_gpu.py         checks that PyTorch and ONNX Runtime are using the GPU
 results/               evaluation output and review sheets
 ```
 
@@ -93,11 +95,20 @@ source .venv/Scripts/activate        # Git Bash on Windows
 pip install -r requirements.txt
 ```
 
-`pip install torch` gives a CPU-only build on Windows. For the GPU, install PyTorch with the command from [pytorch.org/get-started/locally](https://pytorch.org/get-started/locally), then check:
+`pip install torch` gives a CPU-only build on Windows, and installing other packages can quietly bring that build back. Install PyTorch with the CUDA command from [pytorch.org/get-started/locally](https://pytorch.org/get-started/locally), and install the GPU build of ONNX Runtime for the demo window:
 
 ```bash
-python -c "import torch; print(torch.cuda.is_available())"
+pip uninstall -y onnxruntime
+pip install "onnxruntime-gpu[cuda,cudnn]"
 ```
+
+Then check both, from `src/`:
+
+```bash
+python -m check_gpu
+```
+
+Training, evaluation and the baselines stop with a message if PyTorch has no GPU, so a run never falls back to the CPU unnoticed. Set `ALLOW_CPU=1` to run on the CPU on purpose.
 
 Set the dataset and repository paths at the top of `src/config.py`.
 
@@ -122,6 +133,24 @@ The label region is stored in `weights/crop_region.json`. It only has to be meas
 Training time does not depend on the size of the dataset. Each epoch draws a fixed number of random training cartons (`--samples-per-epoch`, default 1,500) and makes a fresh defect for half of them.
 
 Other encoders use the same commands with `--encoder`, for example `python -m inspector.train --encoder resnet18` and `python -m evaluation.evaluate --encoder resnet18`. Any `timm` model that returns multi-scale feature maps works.
+
+## Comparison with baselines
+
+The baselines are scored on the same crops, the same split and the same test images as the inspector, under one threshold rule (the highest score among 300 good validation crops, no margin). All commands run from `src/`.
+
+| Method | Trained on | Command |
+|---|---|---|
+| Ours, ResNet-34 | Good crops + print-specific synthetic defects | `python -m baselines.inspector` |
+| Ours, ResNet-18 | Same, lighter encoder | `python -m inspector.train --encoder resnet18`, then `python -m baselines.inspector --encoder resnet18` |
+| Plain classifier | The same samples, label only, no defect map | `python -m baselines.classifier` |
+| PatchCore | Good crops only (no training loop) | `python -m baselines.anomaly --method patchcore` |
+| DRAEM | Good crops + generic synthetic anomalies | `python -m baselines.anomaly --method draem` |
+
+PatchCore and DRAEM use the network definitions from the `anomalib` library: `pip install -r requirements-baselines.txt`, then run `python -m check_gpu` again. DRAEM downloads the DTD texture dataset (about 600 MB) to `data/dtd` on its first run.
+
+`python -m baselines.compare` prints one table for every method that has been scored and writes it, with ROC curves and score distributions, to `results/baselines/`.
+
+The synthetic test set is made by this project's generator, so it favours the two methods trained on that generator's defects. The real NOT OK cartons are the neutral part of the comparison.
 
 ## Deployment and demo
 

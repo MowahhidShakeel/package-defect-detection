@@ -146,15 +146,28 @@ def label_crop(img, bundle):
 # Stage 2: the model. Input 1 x 3 x H x W float32, RGB, 0..255. Output: defect map 0..1.
 # ==============================================================================
 class OnnxRuntimeBackend(object):
+    """Uses the GPU when the GPU package is installed (pip install
+    "onnxruntime-gpu[cuda,cudnn]", and uninstall the CPU package "onnxruntime"
+    first: the two cannot be installed side by side). Otherwise the CPU."""
     name = "ONNX Runtime"
 
     def __init__(self, onnx_path):
         import onnxruntime as ort
-        wanted = ["TensorrtExecutionProvider", "CUDAExecutionProvider", "CPUExecutionProvider"]
+        if hasattr(ort, "preload_dlls"):          # 1.21+: finds the CUDA and cuDNN libraries that pip installed
+            try:
+                ort.preload_dlls()
+            except Exception:
+                pass
+        wanted = ["CUDAExecutionProvider", "CPUExecutionProvider"]
         providers = [p for p in wanted if p in ort.get_available_providers()]
         self.session = ort.InferenceSession(onnx_path, providers=providers)
         self.input_name = self.session.get_inputs()[0].name
-        self.name = "ONNX Runtime, " + self.session.get_providers()[0].replace("ExecutionProvider", "")
+        used = self.session.get_providers()[0]
+        self.on_gpu = used != "CPUExecutionProvider"
+        self.name = "ONNX Runtime, " + ("GPU (CUDA)" if self.on_gpu else "CPU")
+        if not self.on_gpu:
+            print("ONNX Runtime is running on the CPU. For the GPU: pip uninstall -y onnxruntime, "
+                  'then pip install "onnxruntime-gpu[cuda,cudnn]".')
 
     def __call__(self, x):
         return self.session.run(None, {self.input_name: x})[0]

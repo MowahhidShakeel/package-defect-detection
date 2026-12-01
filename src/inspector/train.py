@@ -28,7 +28,7 @@ import torch.nn.functional as F
 from sklearn.metrics import roc_auc_score
 from torch.utils.data import DataLoader
 
-from config import DEVICE, RESULTS_DIR, WEIGHTS_DIR
+from config import DEVICE, require_gpu, RESULTS_DIR, WEIGHTS_DIR
 from inspector.dataset import ListSet, TrainSet, build_validation_set
 from inspector.model import DefectMapNet, carton_score, count_parameters, save_checkpoint
 
@@ -144,6 +144,7 @@ def main() -> None:
                         "learns 'redrawn print means defect' (see DefectGenerator.redraw_clean); for comparison only")
     p.add_argument("--tag", default="", help="suffix for the saved files, so a variant does not overwrite the baseline")
     a = p.parse_args()
+    require_gpu()
     for seed in a.seeds:
         train_one(a.encoder, seed, a.epochs, a.batch, a.samples_per_epoch, not a.no_pretrained, not a.no_redraw_ok, a.tag)
 
