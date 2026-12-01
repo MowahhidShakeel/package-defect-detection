@@ -15,9 +15,10 @@ numpy and OpenCV (both come with JetPack), plus ONE of
     - tensorrt + pycuda   (fast; build model.engine first, see below)
     - onnxruntime         (simple; slower)
 
-It is written for Python 3.6, the version on the original Jetson Nano.
+It runs on Python 3.6 and later, so on the original Jetson Nano and on the Orin boards.
 
-Build the TensorRT engine once, on the Jetson itself:
+Build the TensorRT engine once, on the Jetson itself (an engine
+only works on the device and TensorRT version that built it):
 
     /usr/src/tensorrt/bin/trtexec --onnx=model.onnx --saveEngine=model.engine --fp16
 
@@ -177,7 +178,8 @@ class OnnxRuntimeBackend(object):
 
 
 class TensorRTBackend(object):
-    """TensorRT 7 / 8 (JetPack 4.x). NOT tested by the author: there was no Jetson to test on.
+    """TensorRT 8 (JetPack 5, JetPack 6.0) and TensorRT 10 (JetPack 6.1 and later).
+    NOT tested by the author: there was no Jetson to test on.
 
     The CUDA context belongs to the thread that creates this object, so create
     it, use it and close it in the same thread (the demo window does this in
@@ -190,20 +192,28 @@ class TensorRTBackend(object):
         cuda.init()
         self.cuda = cuda
         self.ctx = cuda.Device(0).make_context()
+        self.name = "TensorRT " + trt.__version__
         logger = trt.Logger(trt.Logger.WARNING)
         with open(engine_path, "rb") as f:
             self.engine = trt.Runtime(logger).deserialize_cuda_engine(f.read())
+        if self.engine is None:
+            raise RuntimeError("the engine could not be loaded; build it again on this device with trtexec")
         self.context = self.engine.create_execution_context()
+        if hasattr(self.engine, "num_io_tensors"):          # TensorRT 8.5 and later, the only way in TensorRT 10
+            names = [self.engine.get_tensor_name(i) for i in range(self.engine.num_io_tensors)]
+            specs = [(tuple(self.engine.get_tensor_shape(n)), trt.nptype(self.engine.get_tensor_dtype(n)),
+                      self.engine.get_tensor_mode(n) == trt.TensorIOMode.INPUT) for n in names]
+        else:                                               # older TensorRT
+            specs = [(tuple(self.engine.get_binding_shape(i)), trt.nptype(self.engine.get_binding_dtype(i)),
+                      self.engine.binding_is_input(i)) for i in range(self.engine.num_bindings)]
         self.host, self.device, self.shapes = [], [], []
-        for i in range(self.engine.num_bindings):
-            shape = tuple(self.engine.get_binding_shape(i))
-            dtype = trt.nptype(self.engine.get_binding_dtype(i))
+        for shape, dtype, _ in specs:
             host = cuda.pagelocked_empty(int(np.prod(shape)), dtype)
             self.host.append(host)
             self.device.append(cuda.mem_alloc(host.nbytes))
             self.shapes.append(shape)
-        self.in_idx = [i for i in range(self.engine.num_bindings) if self.engine.binding_is_input(i)][0]
-        self.out_idx = [i for i in range(self.engine.num_bindings) if not self.engine.binding_is_input(i)][0]
+        self.in_idx = [i for i, sp in enumerate(specs) if sp[2]][0]
+        self.out_idx = [i for i, sp in enumerate(specs) if not sp[2]][0]
 
     def __call__(self, x):
         np.copyto(self.host[self.in_idx], x.ravel())

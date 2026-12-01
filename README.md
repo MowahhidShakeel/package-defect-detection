@@ -64,7 +64,7 @@ Read these with the limits below in mind.
 - **Print cut off at the carton edge is caught unreliably.** The remaining characters are well formed and the lost ones are off the carton, so the only clue is the gap where the print should start.
 - **Upside-down cartons are not corrected.** Colour cannot tell 0° from 180°.
 - **Only the label region is inspected.** A fault elsewhere on the carton is not seen.
-- **Not yet run on a Jetson Nano.** The deployment code and the demo window are tested with ONNX Runtime on a PC. The TensorRT path is written but untested.
+- **Not yet run on a Jetson.** The deployment code and the demo window are tested with ONNX Runtime on a PC. The TensorRT path is written but untested.
 - **Only the CNN baseline exists so far.** The comparison with a pure Vision Transformer and a hybrid CNN-ViT encoder, the subject of the thesis, is still to be done.
 
 ## Repository layout
@@ -162,7 +162,7 @@ On the workstation:
 python -m deploy.export
 ```
 
-This writes `deploy_bundle/resnet34/` with `model.onnx`, `bundle.json` (threshold, crop region, alignment settings), `jetson_inspector.py` and `jetson_gui.py`, and checks that the bundle gives the same crops, scores and verdicts as the PyTorch pipeline. The two scripts need only NumPy, OpenCV and either ONNX Runtime or TensorRT with PyCUDA. They run on Python 3.6.
+This writes `deploy_bundle/resnet34/` with `model.onnx`, `bundle.json` (threshold, crop region, alignment settings), `jetson_inspector.py` and `jetson_gui.py`, and checks that the bundle gives the same crops, scores and verdicts as the PyTorch pipeline. The two scripts need only NumPy, OpenCV and either ONNX Runtime or TensorRT with PyCUDA. They run on Python 3.6 and later.
 
 ### The demo window
 
@@ -182,18 +182,29 @@ The results folder receives `log.csv` (one row per carton) and, for every NOT OK
 
 **Confidence** is how far the score is from the threshold: 50% at the threshold, 100% at a score of 0 (OK) or 1 (NOT OK). It is a margin, not a calibrated probability.
 
-### On the Jetson Nano
+### On the Jetson (Orin Nano)
 
-Copy the bundle folder to the Jetson, then:
+Copy the bundle folder to the Jetson and work inside it.
 
 ```bash
-sudo apt-get install python3-tk                      # for the window
-# once: build the TensorRT engine (takes several minutes)
+# 1. once: packages
+sudo apt-get update && sudo apt-get install -y python3-pip python3-tk
+pip3 install pycuda
+
+# 2. once: build the TensorRT engine on the device (several minutes)
 /usr/src/tensorrt/bin/trtexec --onnx=model.onnx --saveEngine=model.engine --fp16
 
-python3 jetson_inspector.py --bundle . --benchmark carton.bmp      # time each stage
-python3 jetson_gui.py --watch /path/to/ftp/folder                  # the window, live mode filled in
+# 3. speed of the network alone
+/usr/src/tensorrt/bin/trtexec --loadEngine=model.engine --iterations=200
+
+# 4. speed of the whole inspection, stage by stage
+python3 jetson_inspector.py --bundle . --benchmark carton.bmp --runs 200
+
+# 5. the window
+python3 jetson_gui.py --watch /path/to/ftp/folder
 ```
+
+Set the board to its highest power mode before measuring (`sudo nvpmodel -q` shows the current one; `sudo jetson_clocks` holds the clocks at maximum), and watch memory and GPU load with `tegrastats`. An engine only works on the device and TensorRT version that built it, so build it again after a JetPack update. If the engine cannot be used the scripts say so and fall back to ONNX Runtime.
 
 The same inspection without a screen: `python3 jetson_inspector.py --bundle . --watch FOLDER --out DIR` or `--folder FOLDER`.
 
