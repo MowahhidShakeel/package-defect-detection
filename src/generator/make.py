@@ -26,7 +26,8 @@ import cv2
 import numpy as np
 
 from config import DATA_DIR, RESULTS_DIR, SEED
-from generator.defects import DEFECT_TYPES, DefectGenerator
+from generator.defects import DEFECT_TYPES
+from generator.setup import new_generator
 from viz import caption_bar
 
 CROPS_DIR = DATA_DIR / "crops_aligned"
@@ -60,7 +61,7 @@ def _outline(img: np.ndarray, mask: np.ndarray) -> np.ndarray:
 
 def preview() -> None:
     GENERATOR_RESULTS_DIR.mkdir(parents=True, exist_ok=True)
-    gen = DefectGenerator(seed=SEED)
+    gen = new_generator(SEED)
     paths = _load("train_ok")
     picks = [paths[i] for i in np.linspace(0, len(paths) - 1, PREVIEW_CARTONS).astype(int)]
     crops = [cv2.imread(str(p)) for p in picks]
@@ -102,7 +103,7 @@ def export_test_set() -> None:
         d.mkdir(parents=True, exist_ok=True)
         for old in d.glob("*.png"):
             old.unlink()
-    gen = DefectGenerator(seed=SEED + 1)
+    gen = new_generator(SEED + 1)
     rows, skipped = [], 0
     sources = _load("test_ok")
     if len(sources) > EXPORT_SOURCE_CROPS:

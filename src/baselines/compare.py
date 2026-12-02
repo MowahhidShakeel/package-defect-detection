@@ -79,10 +79,12 @@ def main() -> None:
     for ax, d in zip(axes[:, 0], methods):
         ok, bad, syn = read_scores(sorted(d.glob("scores_seed*.csv"))[0])
         thr = json.load(open(sorted(d.glob("summary_seed*.json"))[0]))["threshold"]
-        lo, hi = float(min(ok.min(), bad.min(), syn.min())), float(max(ok.max(), bad.max(), syn.max()))
+        present = [a for a in (ok, bad, syn) if len(a)]                # no synthetic scores with --no-synthetic
+        lo, hi = float(min(a.min() for a in present)), float(max(a.max() for a in present))
         bins = np.linspace(lo, hi + 1e-9, 50)
         ax.hist(ok, bins, alpha=0.6, label="good", density=True)
-        ax.hist(syn, bins, alpha=0.6, label="synthetic defects", density=True)
+        if len(syn):
+            ax.hist(syn, bins, alpha=0.6, label="synthetic defects", density=True)
         ax.hist(bad, bins, alpha=0.6, label="real NOT OK", density=True)
         ax.axvline(thr, color="k", ls="--", lw=1)
         ax.set_yscale("log")

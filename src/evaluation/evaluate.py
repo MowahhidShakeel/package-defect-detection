@@ -40,8 +40,8 @@ import torch
 from scipy.stats import beta
 from sklearn.metrics import roc_auc_score
 
-from config import DATA_DIR, DEVICE, RESULTS_DIR, require_gpu
-from generator.defects import DefectGenerator
+from config import DATA_DIR, DEVICE, RESULTS_DIR, SYNTHETIC, require_gpu
+from generator.setup import new_generator
 from inspector.dataset import build_validation_set, good_validation_variants, load_crops
 from inspector.model import carton_score, count_parameters, load_checkpoint, to_tensor
 from inspector.train import checkpoint_path, run_name
@@ -121,7 +121,15 @@ def save_map(path, crop, prob, text) -> None:
     cv2.imwrite(str(path), map_panel(crop, prob, text), [cv2.IMWRITE_JPEG_QUALITY, 90])
 
 
+def share(flags) -> float:
+    """Mean of a list of yes/no values; 'nan' for an empty list (a part of the
+    evaluation that does not apply, such as synthetic defects with --no-synthetic)."""
+    return float(np.mean(flags)) if len(flags) else float("nan")
+
+
 def load_synthetic_test():
+    if not SYNTHETIC:
+        return [], [], []
     meta = SYNTHETIC_TEST_DIR / "metadata.csv"
     if not meta.exists():
         raise FileNotFoundError(f"Missing {meta}. Run: python -m generator.make export")
@@ -162,7 +170,7 @@ def evaluate_seed(encoder: str, seed: int, out_dir, data, tag: str = "", method:
         idx = rng.choice(mask.size, size=4000, replace=False)
         px_true.append(mask.ravel()[idx] > 0)
         px_score.append(prob.ravel()[idx])
-    pixel_auroc = roc_auc_score(np.concatenate(px_true), np.concatenate(px_score))
+    pixel_auroc = roc_auc_score(np.concatenate(px_true), np.concatenate(px_score)) if px_true else float("nan")
 
     # 5. Shortcut checks
     sub = data["shortcut_idx"]
@@ -208,7 +216,7 @@ def evaluate_seed(encoder: str, seed: int, out_dir, data, tag: str = "", method:
             shown[kind] = shown.get(kind, 0) + 1
             save_map(maps_dir / f"caught_{kind}_{shown[kind]}.jpg", data["bad_imgs"][i], bad_maps[i],
                      f"real {kind} caught, score {bad_scores[i]:.3f}")
-    for i in np.flatnonzero(red_rej & ~sub_rej)[:10]:
+    for i in (np.flatnonzero(red_rej & ~sub_rej)[:10] if len(red_rej) else []):
         save_map(maps_dir / f"REDRAWN_REJECT_{data['ok_names'][sub[i]][:-4]}.jpg", data["redrawn"][i], red_maps[i],
                  f"good carton, print redrawn in place: score {red_scores[i]:.3f} (untouched {sub_scores[i]:.3f})")
     for i in np.flatnonzero(~syn_hit)[:30]:
@@ -224,11 +232,12 @@ def evaluate_seed(encoder: str, seed: int, out_dir, data, tag: str = "", method:
 
     print(f"\n--- {run_name(encoder, tag)} seed {seed} (epoch {info.get('epoch')}, {count_parameters(model) / 1e6:.1f}M parameters) ---")
     print(f"Threshold {thr:.4f} ('{method}' method). Highest good validation score {good_scores.max():.4f} over "
-          f"{len(good_scores)} good variants; lowest synthetic-defect validation score {val_scores[val_labels == 1].min():.4f}")
+          f"{len(good_scores)} good variants; lowest defect validation score {val_scores[val_labels == 1].min():.4f}")
     print(f"Good test cartons rejected : {int(ok_rej.sum())}/{n_ok} = {100 * ok_rej.mean():.2f}% "
           f"(95% CI {100 * fr_lo:.1f} to {100 * fr_hi:.1f}%)")
-    print("      by capture minute (none of these minutes were in training): " + ", ".join(
-        f"{m[:2]}:{m[2:]} {int(ok_rej[ok_minutes == m].sum())}/{int((ok_minutes == m).sum())}" for m in sorted(set(ok_minutes))))
+    if "?" not in ok_minutes:
+        print("      by capture minute (none of these minutes were in training): " + ", ".join(
+            f"{m[:2]}:{m[2:]} {int(ok_rej[ok_minutes == m].sum())}/{int((ok_minutes == m).sum())}" for m in sorted(set(ok_minutes))))
     print(f"Real NOT OK cartons caught : {n_bad - miss}/{n_bad} = {100 * bad_hit.mean():.2f}% "
           f"(miss rate 95% CI {100 * ms_lo:.1f} to {100 * ms_hi:.1f}%)")
     if len(set(data["bad_kinds"])) > 1:
@@ -239,8 +248,9 @@ def evaluate_seed(encoder: str, seed: int, out_dir, data, tag: str = "", method:
         for name, sc, hit in zip(data["bad_names"], bad_scores, bad_hit):
             print(f"      {'caught' if hit else 'MISSED'}  score {sc:.3f}  {frame_of(name)}")
     print(f"Real AUROC (good vs NOT OK): {roc_auc_score([0] * n_ok + [1] * n_bad, np.concatenate([ok_scores, bad_scores])):.4f}")
-    print(f"Synthetic defects caught   : {int(syn_hit.sum())}/{len(syn_hit)} = {100 * syn_hit.mean():.2f}% | "
-          f"map quality (pixel AUROC) {pixel_auroc:.4f}")
+    if len(syn_hit):
+        print(f"Synthetic defects caught   : {int(syn_hit.sum())}/{len(syn_hit)} = {100 * syn_hit.mean():.2f}% | "
+              f"map quality (pixel AUROC) {pixel_auroc:.4f}")
     type_recall = {}
     for t in sorted({t for r in data["syn_rows"] for t in r["types"].split("|")}):
         sel = np.array([r["types"] == t for r in data["syn_rows"]])            # single-defect images only
@@ -250,11 +260,12 @@ def evaluate_seed(encoder: str, seed: int, out_dir, data, tag: str = "", method:
             mild = hits[sev < 0.34].mean() if (sev < 0.34).any() else float("nan")
             type_recall[t] = float(hits.mean())
             print(f"      {t:<20} {int(hits.sum()):3d}/{int(sel.sum()):3d} | mild (severity under 0.34): {100 * mild:.0f}%")
-    print(f"Shortcut check, repainted carton : retouched good cartons rejected {int(ret_rej.sum())}/{len(ret_rej)} "
-          f"(the same cartons untouched: {int(sub_rej.sum())}/{len(sub)}); mean score {ret_scores.mean():.4f} vs {sub_scores.mean():.4f}")
-    print(f"Shortcut check, redrawn print    : redrawn good cartons rejected {int(red_rej.sum())}/{len(red_rej)} "
-          f"(the same cartons untouched: {int(sub_rej.sum())}/{len(sub)}); mean score {red_scores.mean():.4f} vs {sub_scores.mean():.4f}; "
-          f"median {np.median(red_scores):.4f} vs {np.median(sub_scores):.4f}")
+    if len(ret_rej):
+        print(f"Shortcut check, repainted carton : retouched good cartons rejected {int(ret_rej.sum())}/{len(ret_rej)} "
+              f"(the same cartons untouched: {int(sub_rej.sum())}/{len(sub)}); mean score {ret_scores.mean():.4f} vs {sub_scores.mean():.4f}")
+        print(f"Shortcut check, redrawn print    : redrawn good cartons rejected {int(red_rej.sum())}/{len(red_rej)} "
+              f"(the same cartons untouched: {int(sub_rej.sum())}/{len(sub)}); mean score {red_scores.mean():.4f} vs {sub_scores.mean():.4f}; "
+              f"median {np.median(red_scores):.4f} vs {np.median(sub_scores):.4f}")
     o_rej, o_hit = ok_scores >= thr_other, bad_scores >= thr_other
     kinds_other = ", ".join(f"{k} {int(o_hit[np.array([x == k for x in data['bad_kinds']])].sum())}/"
                             f"{int(sum(x == k for x in data['bad_kinds']))}" for k in sorted(set(data["bad_kinds"])))
@@ -267,12 +278,13 @@ def evaluate_seed(encoder: str, seed: int, out_dir, data, tag: str = "", method:
         "false_reject_pct": round(100 * float(ok_rej.mean()), 3),
         "real_recall_pct": round(100 * float(bad_hit.mean()), 3),
         "real_auroc": round(float(roc_auc_score([0] * n_ok + [1] * n_bad, np.concatenate([ok_scores, bad_scores]))), 5),
-        "synthetic_recall_pct": round(100 * float(syn_hit.mean()), 3),
-        "synthetic_auroc": round(float(roc_auc_score([0] * n_ok + [1] * len(syn_scores), np.concatenate([ok_scores, syn_scores]))), 5),
+        "synthetic_recall_pct": round(100 * share(syn_hit), 3),
+        "synthetic_auroc": round(float(roc_auc_score([0] * n_ok + [1] * len(syn_scores), np.concatenate([ok_scores, syn_scores])))
+                                 if len(syn_scores) else float("nan"), 5),
         "pixel_auroc": round(float(pixel_auroc), 5),
-        "retouched_reject_pct": round(100 * float(ret_rej.mean()), 3),
-        "redrawn_reject_pct": round(100 * float(red_rej.mean()), 3),
-        "redrawn_mean_score": round(float(red_scores.mean()), 5),
+        "retouched_reject_pct": round(100 * share(ret_rej), 3),
+        "redrawn_reject_pct": round(100 * share(red_rej), 3),
+        "redrawn_mean_score": round(share(red_scores), 5),
         "untouched_mean_score": round(float(sub_scores.mean()), 5),
         f"alt_{other}_threshold": round(thr_other, 5),
         f"alt_{other}_false_reject_pct": round(100 * float(o_rej.mean()), 3),
@@ -306,7 +318,7 @@ def main() -> None:
     if CROPS_LOG.exists():
         kinds = {r["crop"]: r["annotated_status"] for r in csv.DictReader(open(CROPS_LOG))}
     syn_rows, syn_imgs, syn_masks = load_synthetic_test()
-    gen = DefectGenerator(seed=777)
+    gen = new_generator(777) if SYNTHETIC else None
     data = {
         "val": build_validation_set(),
         "val_good_variants": good_validation_variants(),
@@ -317,12 +329,15 @@ def main() -> None:
     }
     sub = np.linspace(0, len(ok_imgs) - 1, min(SHORTCUT_CHECK_CROPS, len(ok_imgs))).astype(int)
     data["shortcut_idx"] = sub
-    data["retouched"] = [gen.retouch_clean(ok_imgs[i]) for i in sub]
-    data["redrawn"] = [gen.redraw_clean(ok_imgs[i]) for i in sub]
-    n_minutes = len({minute_of(n) for n in ok_names})
-    print(f"Test data: {len(ok_imgs)} good crops from {n_minutes} capture minutes | {len(bad_imgs)} real NOT OK crops | "
-          f"{len(syn_imgs)} synthetic defects")
-    print("The good test cartons come from minutes that were held out of training, so their print times are new to the model.")
+    data["retouched"] = [gen.retouch_clean(ok_imgs[i]) for i in sub] if gen else []
+    data["redrawn"] = [gen.redraw_clean(ok_imgs[i]) for i in sub] if gen else []
+    minutes = {minute_of(n) for n in ok_names}
+    if "?" in minutes:                                      # not the Tapal camera images
+        print(f"Test data: {len(ok_imgs)} good crops | {len(bad_imgs)} real NOT OK crops | {len(syn_imgs)} synthetic defects")
+    else:
+        print(f"Test data: {len(ok_imgs)} good crops from {len(minutes)} capture minutes | {len(bad_imgs)} real NOT OK crops | "
+              f"{len(syn_imgs)} synthetic defects")
+        print("The good test cartons come from minutes that were held out of training, so their print times are new to the model.")
 
     summaries = []
     for seed in a.seeds:

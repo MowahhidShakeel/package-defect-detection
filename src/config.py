@@ -1,18 +1,65 @@
+import json
 import os
+import sys
 from pathlib import Path
 import torch
 
 # ==============================================================================
 # 1. PATH CONFIGURATION
 # ==============================================================================
-REPO_ROOT = Path(r"C:\Mowahhid\Projects_Repo\package-defect-detection")
+REPO_ROOT = Path(os.environ.get("REPO_ROOT", r"C:\Mowahhid\Projects_Repo\package-defect-detection"))
+
+
+# ------------------------------------------------------------------------------
+# Which dataset, and whether defects are synthetic
+#
+# Every command accepts two extra options, read here so no script has to:
+#
+#     --dataset NAME     use datasets/NAME.json (default: tapal, which needs no file)
+#     --no-synthetic     skip the synthetic defect generator and train on the
+#                        dataset's own real defects instead
+#
+# The same can be set once per terminal with the environment variables
+# DATASET=NAME and SYNTHETIC_DEFECTS=0.
+# ------------------------------------------------------------------------------
+def _take_option(flag: str, has_value: bool):
+    if flag not in sys.argv:
+        return None
+    i = sys.argv.index(flag)
+    value = sys.argv[i + 1] if has_value and i + 1 < len(sys.argv) else True
+    del sys.argv[i:i + (2 if has_value else 1)]
+    return value
+
+
+_name = _take_option("--dataset", True)
+if _name:
+    os.environ["DATASET"] = str(_name)            # worker processes inherit the environment
+if _take_option("--no-synthetic", False):
+    os.environ["SYNTHETIC_DEFECTS"] = "0"
+
+DATASET = os.environ.get("DATASET", "tapal")
+SYNTHETIC = os.environ.get("SYNTHETIC_DEFECTS", "1") != "0"
+PROFILE = {}                                       # settings of a dataset other than Tapal
+if DATASET != "tapal":
+    _file = REPO_ROOT / "datasets" / f"{DATASET}.json"
+    if not _file.exists():
+        raise SystemExit(f"Unknown dataset '{DATASET}': {_file} does not exist.")
+    PROFILE = json.loads(_file.read_text())
+elif not SYNTHETIC:
+    raise SystemExit("--no-synthetic needs a dataset with marked real defects. The Tapal set has none to train on.")
+
+# Everything a run reads and writes lives under these three folders. Tapal
+# keeps the folders it always had; any other dataset gets its own subfolder,
+# and training on real defects (--no-synthetic) a separate one again.
+RUN_NAME = DATASET if SYNTHETIC else f"{DATASET}_real"
+_sub = (lambda p: p) if DATASET == "tapal" else (lambda p: p / RUN_NAME)
 
 # Raw camera images (not in the repository)
 DATASET_DIR = REPO_ROOT / "dataset" / "Tapal Images_17-03-2023" / "10g Boxes_15-03-2023"
 TAPAL_OK_RAW_DIR = DATASET_DIR / "OK"
 TAPAL_NOT_OK_RAW_DIR = DATASET_DIR / "NG"
 
-DATA_DIR = REPO_ROOT / "data"
+DATA_DIR = _sub(REPO_ROOT / "data")
 RAW_FILTERED_DIR = DATA_DIR / "tapal_filtered"
 YOLO_DATASET_DIR = DATA_DIR / "yolo_print_region"
 EXPDATE_DIR = DATA_DIR / "expdate"
@@ -21,13 +68,21 @@ IMPACT_DIR = DATA_DIR / "impact_words"
 CROPS_DIR = DATA_DIR / "crops_normalized"       # Stage 2 outputs (64px height, grayscale)
 SYNTHETIC_DIR = DATA_DIR / "synthetic_benchmark" # 6 defect types x 3 severities + masks
 
-WEIGHTS_DIR = REPO_ROOT / "weights"
-RESULTS_DIR = REPO_ROOT / "results"
+WEIGHTS_DIR = _sub(REPO_ROOT / "weights")
+RESULTS_DIR = _sub(REPO_ROOT / "results")
 HEATMAPS_DIR = RESULTS_DIR / "heatmaps"
 
-for d in [DATA_DIR, RAW_FILTERED_DIR, YOLO_DATASET_DIR, EXPDATE_DIR, IMPACT_DIR,
-          CROPS_DIR, SYNTHETIC_DIR, WEIGHTS_DIR, RESULTS_DIR, HEATMAPS_DIR]:
-    d.mkdir(parents=True, exist_ok=True)
+if DATASET == "tapal":
+    for d in [DATA_DIR, RAW_FILTERED_DIR, YOLO_DATASET_DIR, EXPDATE_DIR, IMPACT_DIR,
+              CROPS_DIR, SYNTHETIC_DIR, WEIGHTS_DIR, RESULTS_DIR, HEATMAPS_DIR]:
+        d.mkdir(parents=True, exist_ok=True)
+else:
+    for d in [DATA_DIR, WEIGHTS_DIR, RESULTS_DIR]:
+        d.mkdir(parents=True, exist_ok=True)
+    import multiprocessing
+    if multiprocessing.current_process().name == "MainProcess":
+        print(f"Dataset: {DATASET} | " + ("synthetic defects for training, real defects for testing only" if SYNTHETIC
+                                          else "no synthetic defects: training on the dataset's own real defects"))
 
 # ==============================================================================
 # 2. PIPELINE HYPERPARAMETERS

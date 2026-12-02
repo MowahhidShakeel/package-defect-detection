@@ -1,0 +1,14 @@
+{
+  "description": "Roboflow 'print' dataset: printed labels of an SSD, 432 x 432, already cropped. Download as COCO JSON.",
+  "images": "dataset/print-1",
+
+  "size": [448, 448],
+  "upright": true,
+
+  "kinds": {"GOOD": "good", "BAD": "fine", "LEFT": "cut_off", "RIGHT": "cut_off", "DEFECT": "dense"},
+
+  "generator": {
+    "hsv_ranges": [[[0, 0, 60], [180, 255, 255]]],
+    "expected_lines": 8
+  }
+}

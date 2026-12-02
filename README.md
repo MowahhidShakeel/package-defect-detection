@@ -72,7 +72,7 @@ Read these with the limits below in mind.
 ```
 src/
   config.py            paths and device
-  preprocessing/       dataset split, annotation tool, carton alignment, label crops
+  preprocessing/       dataset split, annotation tool, carton alignment, label crops; preparation of COCO datasets
   generator/           synthetic defect generator, preview sheets, synthetic test set
   inspector/           the network, training data, training
   evaluation/          thresholds, metrics, shortcut checks, defect-map pictures
@@ -80,6 +80,7 @@ src/
   deploy/              export for the Jetson Nano, the inspection engine and the demo window
   viz.py               captions and defect-map overlays for the pictures
   check_gpu.py         checks that PyTorch and ONNX Runtime are using the GPU
+datasets/              settings of datasets other than Tapal, one file each
 results/               evaluation output and review sheets
 ```
 
@@ -135,6 +136,37 @@ Training samples are made on the CPU (reading a crop, separating ink from backgr
 Training time does not depend on the size of the dataset. Each epoch draws a fixed number of random training cartons (`--samples-per-epoch`, default 1,500) and makes a fresh defect for half of them.
 
 Other encoders use the same commands with `--encoder`, for example `python -m inspector.train --encoder resnet18` and `python -m evaluation.evaluate --encoder resnet18`. Any `timm` model that returns multi-scale feature maps works.
+
+## Other datasets
+
+The same pipeline runs on another dataset without changing code. A dataset is described by one file, `datasets/<name>.json`, and chosen with `--dataset <name>` on any command (or once per terminal with the environment variable `DATASET=<name>`). Its images, weights and results go to `data/<name>/`, `weights/<name>/` and `results/<name>/`, so the Tapal files are never touched. Without `--dataset`, everything behaves as before.
+
+`datasets/wd_label.json` describes a public Roboflow dataset of printed SSD labels with real fine defects. Download it in **COCO JSON** format and unpack it to `dataset/print-1/` (the folder that holds `train/`, `valid/` and `test/`).
+
+| Setting | Meaning |
+|---|---|
+| `images` | The dataset folder, relative to the repository |
+| `size` | Width and height every image is resized to (multiples of 32) |
+| `upright` | `true` if some images are stored turned by 90, 180 or 270 degrees |
+| `kinds` | What the start of a file name says: `good`, or a name for the kind of defect |
+| `generator` | What the defect generator is told about the picture: the colour range of the surface under the print and the number of print lines to expect. The generator's code is the same for every dataset |
+
+For a dataset in COCO format, `python -m preprocessing.prepare_coco` replaces steps 1 and 2. Every later step is the same command with `--dataset <name>` added.
+
+### With or without synthetic defects
+
+| | Default | `--no-synthetic` |
+|---|---|---|
+| Defects in training | Synthetic only, made from good images | The real defects of `train/`, with their marked masks |
+| Good images | `train/` to train, `valid/` to set the threshold, `test/` to test | The same |
+| Real defects | Every one, from all three folders, is test-only | `train/` to train, `valid/` to validate, `test/` to test |
+| Output folders | `<name>` | `<name>_real` |
+
+`--no-synthetic` must be given to every command of a run, including `prepare_coco`.
+
+Roboflow stores several altered copies (turned, tilted, darkened, blurred) of every image in `train/`. They are grouped by original file name. With synthetic defects, a defective label from `train/` is tested through one of its copies and its kind is marked `_altered`; the results list those separately from the unaltered ones of `valid/` and `test/`.
+
+The export for the Jetson and the demo window find the print by the Tapal carton's colour and are not set up for other datasets.
 
 ## Comparison with baselines
 

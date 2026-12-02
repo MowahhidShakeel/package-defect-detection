@@ -13,6 +13,11 @@ Then a small random shift, zoom and brightness change is applied.
 
 The validation set is built once from the good VALIDATION crops with a fixed
 seed, so every epoch and every model is scored on the same images.
+
+Without synthetic defects (--no-synthetic, for a dataset whose real defects
+are marked) the generator is not used at all: defective training images are
+the real ones of the training split with their marked masks, and the
+validation set is the real good and defective validation images.
 """
 from __future__ import annotations
 
@@ -24,11 +29,12 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader, Dataset
 
-from config import DATA_DIR
-from generator.defects import DefectGenerator
+from config import DATA_DIR, SYNTHETIC
+from generator.setup import new_generator
 from inspector.model import to_tensor
 
 CROPS_DIR = DATA_DIR / "crops_aligned"
+MASKS_DIR = DATA_DIR / "masks"                # marked real defects, same file names as the crops
 
 P_DEFECT = 0.5
 P_RETOUCH = 0.5
@@ -53,6 +59,14 @@ def crop_paths(split: str, limit: int = 0, seed: int = 0) -> list:
 def load_crops(split: str, limit: int = 0, seed: int = 0) -> Tuple[List[np.ndarray], List[str]]:
     paths = crop_paths(split, limit, seed)
     return [cv2.imread(str(p)) for p in paths], [p.name for p in paths]
+
+
+def load_mask(crop_path) -> np.ndarray:
+    """The marked defect mask of a real defective crop."""
+    mask = cv2.imread(str(MASKS_DIR / crop_path.parent.name / crop_path.name), cv2.IMREAD_GRAYSCALE)
+    if mask is None:
+        raise FileNotFoundError(f"No defect mask for {crop_path.name}. Run the dataset's preparation step again.")
+    return mask
 
 
 def augment(img: np.ndarray, mask: np.ndarray, rng: np.random.Generator) -> Tuple[np.ndarray, np.ndarray]:
@@ -83,8 +97,9 @@ class TrainSet(Dataset):
     def __init__(self, seed: int, samples_per_epoch: int = 1500, redraw_ok: bool = True):
         self.redraw_ok = redraw_ok
         self.paths = crop_paths("train_ok")
+        self.defect_paths = [] if SYNTHETIC else crop_paths("train_not_ok")
         self.base_seed = seed
-        self.gen = DefectGenerator(seed=seed)
+        self.gen = new_generator(seed) if SYNTHETIC else None
         self.rng = np.random.default_rng(seed + 1000)
         self.samples_per_epoch = samples_per_epoch
 
@@ -92,6 +107,12 @@ class TrainSet(Dataset):
         return self.samples_per_epoch
 
     def __getitem__(self, idx: int):
+        if not SYNTHETIC:                        # real defects with their marked masks; the generator is not used
+            if self.rng.random() < P_DEFECT:
+                path = self.defect_paths[int(self.rng.integers(len(self.defect_paths)))]
+                return _pack(*augment(cv2.imread(str(path)), load_mask(path), self.rng), 1)
+            crop = cv2.imread(str(self.paths[int(self.rng.integers(len(self.paths)))]))
+            return _pack(*augment(crop, np.zeros(crop.shape[:2], np.uint8), self.rng), 0)
         crop = cv2.imread(str(self.paths[int(self.rng.integers(len(self.paths)))]))
         layout = self.gen.analyse(crop)          # a crop with no findable print is served as a good carton
         blank = np.zeros(crop.shape[:2], np.uint8)
@@ -119,7 +140,7 @@ def _init_worker(worker_id: int) -> None:
     dataset, so without this they would all draw the same crops and make the
     same defects. Each gets its own random stream, fixed by seed and worker."""
     ds = torch.utils.data.get_worker_info().dataset
-    ds.gen = DefectGenerator(seed=ds.base_seed * 1000 + worker_id + 1)
+    ds.gen = new_generator(ds.base_seed * 1000 + worker_id + 1) if SYNTHETIC else None
     ds.rng = np.random.default_rng(ds.base_seed * 1000 + 500 + worker_id)
     cv2.setNumThreads(1)                 # one core per worker; more would only make them fight
 
@@ -137,8 +158,11 @@ def make_train_loader(train_set: "TrainSet", batch: int, workers: int) -> DataLo
 def build_validation_set(seed: int = 12345):
     """Fixed list of (image uint8 BGR, mask uint8, label, kind) from the good
     validation crops. `kind` is 'good', 'retouched' or the defect type(s)."""
+    if not SYNTHETIC:
+        items = [(crop, np.zeros(crop.shape[:2], np.uint8), 0, "good") for crop in load_crops("val_ok")[0]]
+        return items + [(cv2.imread(str(p)), load_mask(p), 1, "real") for p in crop_paths("val_not_ok")]
     crops, _ = load_crops("val_ok", limit=VAL_CROPS, seed=seed)
-    gen = DefectGenerator(seed=seed)
+    gen = new_generator(seed)
     items = []
     for crop in crops:
         layout = gen.analyse(crop)
@@ -160,15 +184,15 @@ def good_validation_variants(seed: int = 54321, per_crop: int = 4) -> List[np.nd
     changes a good carton may show, half of them retouched. Used to find how
     high a good carton can score, which sets the OK / NOT OK threshold."""
     crops, _ = load_crops("val_ok", limit=THRESHOLD_CROPS, seed=seed)
-    gen = DefectGenerator(seed=seed)
+    gen = new_generator(seed) if SYNTHETIC else None
     rng = np.random.default_rng(seed)
     out = []
     for crop in crops:
-        layout = gen.analyse(crop)
+        layout = gen.analyse(crop) if gen else None
         blank = np.zeros(crop.shape[:2], np.uint8)
         out.append(crop)
         for k in range(per_crop - 1):
-            img = gen.retouch_clean(crop, layout) if k % 2 else crop
+            img = gen.retouch_clean(crop, layout) if (gen and k % 2) else crop
             out.append(augment(img, blank, rng)[0])
     return out
 
