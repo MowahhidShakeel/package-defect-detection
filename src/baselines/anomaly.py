@@ -130,7 +130,11 @@ def run_draem(seed: int, epochs: int, batch: int, samples_per_epoch: int, dtd_di
         for epoch in range(1, epochs + 1):
             net.train()
             running = 0.0
-            for _ in range(steps):
+            for step in range(steps):
+                if epoch == 1 and step in (10, 50):        # an early sign of life and of the speed
+                    per_step = (time.time() - start) / step
+                    print(f"  {step} steps done, {per_step:.2f} s each: about {per_step * steps / 60:.1f} min per epoch, "
+                          f"{per_step * steps * epochs / 60:.0f} min in all", flush=True)
                 x = torch.stack([plain_tensor(cv2.imread(str(paths[int(j)]))) for j in rng.integers(len(paths), size=batch)]).to(DEVICE)
                 with torch.no_grad():
                     corrupted, mask = augmenter(x)
