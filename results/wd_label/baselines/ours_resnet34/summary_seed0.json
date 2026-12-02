@@ -1,0 +1,40 @@
+{
+  "method": "ours_resnet34",
+  "seed": 0,
+  "note": "defect-map network, trained on good crops + print-specific synthetic defects",
+  "parameters_m": 24.5,
+  "threshold": 0.044197119772434235,
+  "false_reject_pct": 1.235,
+  "real_caught": 114,
+  "real_total": 246,
+  "real_recall_pct": 46.34,
+  "real_auroc": 0.86329,
+  "real_recall_at_fixed_fr_pct": 41.46,
+  "synthetic_recall_pct": 99.63,
+  "synthetic_auroc": 0.99894,
+  "synthetic_recall_at_fixed_fr_pct": 99.63,
+  "pixel_auroc": 0.99172,
+  "retouched_reject_pct": 2.47,
+  "redrawn_reject_pct": 2.47,
+  "ms_per_carton": 7.07,
+  "device": "cuda",
+  "synthetic_recall_by_type": {
+    "cut_off": 100.0,
+    "fade": 99.47,
+    "line_shift": 100.0,
+    "missing_characters": 99.48,
+    "missing_line": 100.0,
+    "no_print": 100.0,
+    "nozzle_dropout": 100.0,
+    "partial_character": 98.92,
+    "skew": 100.0,
+    "smudge": 98.46
+  },
+  "real_caught_by_kind": {
+    "cut_off": "6/12",
+    "cut_off_altered": "12/28",
+    "dense_altered": "5/5",
+    "fine": "28/60",
+    "fine_altered": "63/141"
+  }
+}
