@@ -35,6 +35,11 @@ import cv2
 import numpy as np
 import torch
 
+# anomalib asks torch.compiler.is_exporting(), which older PyTorch versions do
+# not have. Nothing is being exported here, so the answer is always no.
+if not hasattr(torch.compiler, "is_exporting"):
+    torch.compiler.is_exporting = lambda: False
+
 from baselines.common import evaluate_scorer, load_eval_data
 from config import DATA_DIR, DEVICE, WEIGHTS_DIR, require_gpu
 from inspector.dataset import crop_paths
