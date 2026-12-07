@@ -4,7 +4,6 @@ Automated inspection of the printed code on Tapal tea cartons. A camera on the p
 
 It does not read the text. There is no OCR anywhere in the pipeline: the print is judged as a picture. Checking that the printed *content* is correct is out of scope.
 
-This is the code for an MS thesis. It is research code, tested on one product, one line and one camera.
 
 ## How it works
 
